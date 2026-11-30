@@ -65,7 +65,7 @@
           "minimum": 15,
           "description": "How often to refresh the status bar's 'resets in' countdown between quota fetches, in seconds. Does not make a network request."
         },
-        "copilotStatusBar.DisplayMode": {
+        "copilotStatusBar.displayMode": {
           "type": "string",
           "enum": [
             "Used",

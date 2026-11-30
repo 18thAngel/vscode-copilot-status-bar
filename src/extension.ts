@@ -1,14 +1,14 @@
 import * as vscode from "vscode";
 import { readLatestQuota, signIn } from "./quotaClient";
 import { createUsageQuickPickItems, StatusBar } from "./statusBar";
-import { QuotaSnapshot } from "./types";
-import { ConfigurationHelper } from "./helpers";
+import { DisplayMode, QuotaSnapshot } from "./types";
 
 let timer: NodeJS.Timeout | undefined;
 let countdownTimer: NodeJS.Timeout | undefined;
 let statusBar: StatusBar | undefined;
 let lastSnapshot: QuotaSnapshot | null = null;
 let lastStale = false;
+let displayMode: DisplayMode = "Used";
 const output = vscode.window.createOutputChannel("Copilot Status Bar");
 
 function getConfig() {
@@ -17,6 +17,11 @@ function getConfig() {
     refreshIntervalSeconds: c.get<number>("refreshIntervalSeconds", 300),
     countdownUpdateIntervalSeconds: c.get<number>("countdownUpdateIntervalSeconds", 60),
   };
+}
+
+function readDisplayMode(): DisplayMode {
+  const mode = vscode.workspace.getConfiguration("copilotStatusBar").get<string>("displayMode");
+  return mode === "Remaining" ? "Remaining" : "Used";
 }
 
 async function refresh() {
@@ -31,12 +36,12 @@ async function refresh() {
     }
     lastSnapshot = snapshot;
     lastStale = false;
-    statusBar.update({ kind: "ok", snapshot, stale: false });
+    statusBar.update({ kind: "ok", snapshot, stale: false, displayMode });
   } catch (err) {
     output.appendLine(`[${new Date().toLocaleTimeString()}] refresh failed: ${err instanceof Error ? err.message : String(err)}`);
     if (lastSnapshot) {
       lastStale = true;
-      statusBar.update({ kind: "ok", snapshot: lastSnapshot, stale: true });
+      statusBar.update({ kind: "ok", snapshot: lastSnapshot, stale: true, displayMode });
     } else {
       statusBar.update({ kind: "unavailable" });
     }
@@ -46,7 +51,7 @@ async function refresh() {
 // Re-renders the countdown from the cached snapshot only; no network call.
 function tickCountdown() {
   if (!statusBar || !lastSnapshot) return;
-  statusBar.update({ kind: "ok", snapshot: lastSnapshot, stale: lastStale });
+  statusBar.update({ kind: "ok", snapshot: lastSnapshot, stale: lastStale, displayMode });
 }
 
 function restartTimer() {
@@ -68,7 +73,7 @@ async function showUsage() {
     );
     return;
   }
-  const picked = await vscode.window.showQuickPick(createUsageQuickPickItems(lastSnapshot), {
+  const picked = await vscode.window.showQuickPick(createUsageQuickPickItems(lastSnapshot, displayMode), {
     title: "Copilot Usage",
     placeHolder: "Premium request quota",
   });
@@ -120,10 +125,7 @@ async function setRefreshInterval() {
 }
 
 export function activate(context: vscode.ExtensionContext) {
-  // needs to be one of the first things initialized to ensure configuration is available
-  ConfigurationHelper.init(context);
-  
-  
+  displayMode = readDisplayMode();
   statusBar = new StatusBar();
   context.subscriptions.push(statusBar, output);
 
@@ -137,7 +139,14 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (!e.affectsConfiguration("copilotStatusBar")) return;
+      if (e.affectsConfiguration("copilotStatusBar.displayMode")) {
+        displayMode = readDisplayMode();
+        tickCountdown();
+      }
+      if (
+        !e.affectsConfiguration("copilotStatusBar.refreshIntervalSeconds") &&
+        !e.affectsConfiguration("copilotStatusBar.countdownUpdateIntervalSeconds")
+      ) return;
       restartTimer();
       restartCountdownTimer();
       void refresh();
